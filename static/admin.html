@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin · Learning Mate AI</title>
+<link rel="icon" type="image/png" href="/static/brand/icon32.png">
+<link rel="stylesheet" href="/static/ui.css?v=327a">
+<link rel="stylesheet" href="/static/fx327.css?v=327a">
+<style>
+  .wrap{max-width:1100px;margin:0 auto;padding:20px 16px 60px}
+  .top2{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
+  .st{padding:16px;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--panel) 85%,transparent)}
+  .st b{display:block;font-size:28px;color:var(--brand2)} .st span{color:var(--muted);font-size:13px}
+  table{width:100%;border-collapse:collapse;font-size:14px} th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600;font-size:12.5px;text-transform:uppercase;letter-spacing:.04em}
+  .box{border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--panel) 85%,transparent);padding:14px;margin-bottom:18px;overflow:auto}
+  .tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;border:1px solid var(--line)}
+  .on{color:var(--ok);border-color:var(--ok)} .off{color:var(--bad);border-color:var(--bad)}
+  .pw{font-family:var(--mono);background:var(--panel2);padding:2px 6px;border-radius:6px}
+  h2{font-size:15px;margin:0 0 10px;color:var(--text2)}
+</style>
+</head>
+<body>
+<div id="fx" aria-hidden="true"><div class="b b1"></div><div class="b b2"></div><div class="b b3"></div><div class="grid"></div><div class="scan"></div></div>
+<div class="wrap">
+  <div class="top2"><h1 style="margin:0;font-size:22px"><a href="/" style="color:inherit;text-decoration:none">Learning Mate AI</a> · <span data-k="title"></span></h1>
+    <div class="row"><button class="btn" id="lang"></button><button class="btn" id="theme"></button></div></div>
+  <div id="msg"></div>
+  <div class="stats" id="stats"></div>
+  <div class="box"><h2 data-k="users"></h2><table><thead><tr><th>#</th><th data-k="name"></th><th>Email</th><th data-k="qs"></th><th data-k="last"></th><th data-k="status"></th><th></th></tr></thead><tbody id="users"></tbody></table></div>
+  <div class="box"><h2 data-k="act"></h2><table><thead><tr><th data-k="when"></th><th>Email</th><th data-k="video"></th><th data-k="q"></th><th data-k="found"></th></tr></thead><tbody id="act"></tbody></table></div>
+</div>
+<script>
+const L={en:{title:"Admin dashboard",users:"Users",name:"Name",qs:"Questions",last:"Last active",status:"Status",act:"Recent activity",when:"When",video:"Video",q:"Question",found:"Found",
+  active:"active",disabled:"disabled",disable:"Disable",enable:"Enable",reset:"Reset password",del:"Delete data",confirmDel:"Delete this account and all its data for ever?",newpw:"New password for",nUsers:"accounts",nGuests:"demo visitors",nVideos:"videos in library",nQ:"questions asked",nQ24:"questions today",engine:"AI engine",
+  noAdmin:"Only the site admin can open this page. Log in on the main page with the admin email first.",yes:"yes",no:"no",confirmDis:"Disable this account?",langBtn:"বাংলা",themeBtn:"Light / dark"},
+ bn:{title:"Admin dashboard",users:"ব্যবহারকারী",name:"নাম",qs:"প্রশ্ন",last:"শেষ সক্রিয়",status:"অবস্থা",act:"সাম্প্রতিক কাজ",when:"কখন",video:"Video",q:"প্রশ্ন",found:"পাওয়া গেছে",
+  active:"চালু",disabled:"বন্ধ",disable:"বন্ধ করো",enable:"চালু করো",reset:"Password reset",del:"Data মুছো",confirmDel:"এই account আর এর সব data চিরতরে মুছে ফেলবে?",newpw:"নতুন password",nUsers:"account",nGuests:"demo ভিজিটর",nVideos:"library-তে video",nQ:"মোট প্রশ্ন",nQ24:"আজকের প্রশ্ন",engine:"AI engine",
+  noAdmin:"শুধু site admin এই পেজ খুলতে পারবে। আগে মূল পেজে admin email দিয়ে log in করো।",yes:"হ্যাঁ",no:"না",confirmDis:"এই account বন্ধ করবে?",langBtn:"English",themeBtn:"Light / dark"}};
+const st={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+let LANG=st.get("lm_lang")==="bn"?"bn":"en";document.documentElement.dataset.theme=st.get("theme")||"dark";
+const T=k=>L[LANG][k]||k,$=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const when=x=>x?new Date(x*1000).toLocaleString(LANG==="bn"?"bn-BD":"en-GB",{dateStyle:"medium",timeStyle:"short"}):"–";
+let data=null;
+function paint(){document.querySelectorAll("[data-k]").forEach(e=>e.textContent=T(e.dataset.k));$("lang").textContent=T("langBtn");$("theme").textContent=T("themeBtn");
+  if(!data)return;const d=data;
+  $("stats").innerHTML=[[d.users.length,"nUsers"],[d.guests,"nGuests"],[d.videos,"nVideos"],[d.questions,"nQ"],[d.questions_24h,"nQ24"],[esc(d.engine&&d.engine.name||"–"),"engine"]].map(x=>'<div class="st"><b>'+x[0]+"</b><span>"+T(x[1])+"</span></div>").join("");
+  $("users").innerHTML=d.users.map(u=>"<tr><td>"+u.id+"</td><td>"+esc(u.name)+"</td><td>"+esc(u.email)+"</td><td>"+u.questions+"</td><td>"+when(u.last)+'</td><td><span class="tag '+(u.disabled?"off":"on")+'">'+T(u.disabled?"disabled":"active")+'</span></td><td style="white-space:nowrap"><button class="btn sm" data-a="'+(u.disabled?"enable":"disable")+'" data-u="'+u.id+'">'+T(u.disabled?"enable":"disable")+'</button> <button class="btn sm" data-a="reset" data-u="'+u.id+'" data-e="'+esc(u.email)+'">'+T("reset")+'</button>'+(u.disabled&&!/@deleted\.invalid$/.test(u.email)?' <button class="btn sm" data-a="delete" data-u="'+u.id+'">'+T("del")+"</button>":"")+"</td></tr>").join("");
+  $("act").innerHTML=d.activity.map(a=>"<tr><td>"+when(a.created)+"</td><td>"+esc(a.email||"–")+"</td><td>"+esc((a.title||"").slice(0,50))+"</td><td>"+esc(a.question)+"</td><td>"+T(a.found?"yes":"no")+"</td></tr>").join("");
+  document.querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>act(b));
+}
+async function load(){const r=await fetch("/api/admin/overview",{credentials:"same-origin"});
+  if(!r.ok){$("msg").innerHTML='<div class="box">'+T("noAdmin")+"</div>";return}data=await r.json();paint()}
+async function act(b){if(b.dataset.a==="disable"&&!confirm(T("confirmDis")))return;if(b.dataset.a==="delete"&&!confirm(T("confirmDel")))return;
+  const r=await fetch("/api/admin/user/"+b.dataset.u,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({action:b.dataset.a})});const d=await r.json();
+  if(!r.ok){$("msg").innerHTML='<div class="box" style="border-color:var(--bad)">'+esc(d.detail)+"</div>";return}
+  if(d.password)$("msg").innerHTML='<div class="box">'+T("newpw")+" "+esc(b.dataset.e)+': <span class="pw">'+esc(d.password)+"</span></div>";load()}
+$("lang").onclick=()=>{LANG=LANG==="bn"?"en":"bn";st.set("lm_lang",LANG);paint()};
+$("theme").onclick=()=>{const x=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=x;st.set("theme",x)};
+paint();load();
+</script>
+</body>
+</html>
