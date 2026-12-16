@@ -659,22 +659,63 @@ def fetch_title(vid):
         return vid
 
 
-def fetch_captions(vid, langs=("bn", "en", "hi")):
+def _with_timeout(fn, sec):
+    """Run fn in a thread; give up after sec seconds (a blocked YouTube request must not freeze the job)."""
+    import concurrent.futures as cf
+    ex = cf.ThreadPoolExecutor(max_workers=1)
     try:
-        from youtube_transcript_api import YouTubeTranscriptApi
-        try:  # v1.x
-            api = YouTubeTranscriptApi()
-            try:
-                tr = api.fetch(vid, languages=list(langs))
-            except Exception:
-                tr = next(iter(api.list(vid))).fetch()        # any language the video has
-            return [{"start": s.start, "end": s.start + s.duration, "text": s.text} for s in tr]
-        except AttributeError:  # v0.6.x
-            tr = YouTubeTranscriptApi.get_transcript(vid, languages=list(langs))
-            return [{"start": t["start"], "end": t["start"] + t["duration"], "text": t["text"]}
-                    for t in tr]
+        return ex.submit(fn).result(timeout=sec)
     except Exception:
         return None
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+
+
+def _captions_api(vid, langs):
+    from youtube_transcript_api import YouTubeTranscriptApi
+    try:  # v1.x
+        api = YouTubeTranscriptApi()
+        try:
+            tr = api.fetch(vid, languages=list(langs))
+        except Exception:
+            tr = next(iter(api.list(vid))).fetch()        # any language the video has
+        return [{"start": s.start, "end": s.start + s.duration, "text": s.text} for s in tr]
+    except AttributeError:  # v0.6.x
+        tr = YouTubeTranscriptApi.get_transcript(vid, languages=list(langs))
+        return [{"start": t["start"], "end": t["start"] + t["duration"], "text": t["text"]} for t in tr]
+
+
+def _captions_ytdlp(vid, langs):
+    """Second way to read captions: yt-dlp asks YouTube like a browser does (often works when the API is refused)."""
+    import yt_dlp
+    import httpx
+    with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "noprogress": True}) as y:
+        info = y.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+    tracks = {**(info.get("automatic_captions") or {}), **(info.get("subtitles") or {})}
+    order = [l for l in langs if l in tracks] + [l for l in tracks if l.split("-")[0] in langs] + list(tracks)
+    for lang in order:
+        fmt = next((f for f in tracks[lang] if f.get("ext") == "json3"), None)
+        if not fmt:
+            continue
+        d = httpx.get(fmt["url"], timeout=15).json()
+        segs = []
+        for ev in d.get("events", []):
+            txt = "".join(x.get("utf8", "") for x in ev.get("segs") or []).strip()
+            if txt:
+                st = ev.get("tStartMs", 0) / 1000
+                segs.append({"start": st, "end": st + ev.get("dDurationMs", 2000) / 1000, "text": txt})
+        if segs:
+            return segs
+    return None
+
+
+def fetch_captions(vid, langs=("bn", "en", "hi")):
+    """Captions in two ways, each with a time limit, so a blocked request never makes a 3-minute video wait minutes."""
+    for fn in (_captions_api, _captions_ytdlp):
+        segs = _with_timeout(lambda: fn(vid, langs), int(env("CAPTION_TIMEOUT", "25")))
+        if segs:
+            return segs
+    return None
 
 
 def _ts(x):
@@ -696,8 +737,8 @@ def gemini_transcribe(vid, progress=lambda m: None):
         return None
     import httpx
     fb = [m.strip() for m in env("LLM_FALLBACK_MODELS").split(",") if m.strip().startswith("gemini")]
-    models = [m for m in [env("TRANSCRIBE_MODEL"), "gemini-2.5-flash", env("LLM_MODEL"), "gemini-2.5-flash-lite",
-                          "gemini-flash-latest", "gemini-flash-lite-latest", *fb] if m]
+    models = [m for m in [env("TRANSCRIBE_MODEL"), env("LLM_MODEL"), "gemini-2.5-flash", *fb, "gemini-2.5-flash-lite",
+                          "gemini-flash-latest", "gemini-flash-lite-latest"] if m and m.startswith("gemini")]
     prompt = ("Transcribe the speech in this video with timestamps. Keep the original spoken language "
               "(Bangla in Bangla script, English in English; keep English technical terms). Split into segments of "
               "about 10-20 seconds. Return ONLY JSON: {\"segments\": [{\"t\": \"MM:SS\" or \"H:MM:SS\" start time, "
@@ -707,14 +748,24 @@ def gemini_transcribe(vid, progress=lambda m: None):
             "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 60000,
                                  "mediaResolution": "MEDIA_RESOLUTION_LOW", "temperature": 0}}
     errs = []
+    deadline = time.time() + float(env("TRANSCRIBE_BUDGET", "480"))   # never more than 8 minutes in total
     for m in [x for x in dict.fromkeys(models)] * 2:          # second pass = retry after busy (503/429)
+        if time.time() > deadline:
+            errs.append("time limit reached")
+            break
         if errs and all(e.startswith(m + ":") and "HTTP 4" in e and "429" not in e for e in errs if e.startswith(m + ":")) \
                 and any(e.startswith(m + ":") for e in errs):
             continue                                           # permanent error for this model: don't retry
         progress(f"Reading the video with AI ({m})...")
         try:
+            b = json.loads(json.dumps(body))
+            if "2.5" in m:                     # 2.5 models "think" before writing: not needed to transcribe, very slow
+                b["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
+            left = max(30.0, deadline - time.time())
+            t0 = time.time()
             r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
-                           params={"key": key}, json=body, timeout=600)
+                           params={"key": key}, json=b, timeout=min(300.0, left))
+            progress(f"AI read the video in {int(time.time() - t0)} s ({m})")
             if r.status_code != 200:
                 try:
                     msg = r.json()["error"]["message"][:90]
